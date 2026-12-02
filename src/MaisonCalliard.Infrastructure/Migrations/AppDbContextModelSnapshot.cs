@@ -214,6 +214,9 @@ namespace MaisonCalliard.Infrastructure.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("StripeCardPaymentVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("StripePaymentIntentId")
                         .HasColumnType("text");
 

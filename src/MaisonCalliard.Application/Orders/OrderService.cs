@@ -189,8 +189,8 @@ internal sealed class OrderService : IOrderService
                 order.StripeSessionId,
                 cancellationToken);
 
-            await _orderReceiptService.TrySendReceiptAsync(order.Id, cancellationToken);
-
+            // Manual payment status changes do not verify a Stripe card payment
+            // and must not trigger the paid-card email pipeline.
             return MapToDto(order);
         }
 

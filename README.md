@@ -374,7 +374,7 @@ Resend__ApiKey=re_...
 Resend__Enabled=true
 ORDER_REQUEST_TO_EMAIL=info@maisoncaillard.com
 ORDER_REQUEST_FROM_EMAIL=info@maisoncaillard.com
-ORDER_NOTIFICATION_EMAIL=info@maisoncaillard.com
+Receipt__OrderNotificationEmail=info@maisoncaillard.com,vincent.caillard@outlook.com
 Receipt__FromEmail=info@maisoncaillard.com
 ```
 

@@ -154,7 +154,7 @@ internal sealed class StripePaymentService : IPaymentService
             Currency = "sek",
             ReceiptEmail = request.CustomerEmail,
             Metadata = new Dictionary<string, string> { ["orderId"] = order.Id.ToString() },
-            AutomaticPaymentMethods = new PaymentIntentAutomaticPaymentMethodsOptions { Enabled = true }
+            PaymentMethodTypes = ["card"]
         };
 
         var service = new PaymentIntentService();
@@ -184,6 +184,7 @@ internal sealed class StripePaymentService : IPaymentService
             if (order is not null)
             {
                 ValidateCheckoutSessionMatchesOrder(session, order);
+                await ValidateCheckoutCardPaymentAsync(session, order, cancellationToken);
 
                 await ActivateOrderAfterPaymentAsync(
                     order,
@@ -204,6 +205,7 @@ internal sealed class StripePaymentService : IPaymentService
             if (order is not null)
             {
                 ValidatePaymentIntentMatchesOrder(paymentIntent, order);
+                await ValidateCardPaymentAsync(paymentIntent, order, cancellationToken);
 
                 await ActivateOrderAfterPaymentAsync(
                     order,
@@ -247,13 +249,14 @@ internal sealed class StripePaymentService : IPaymentService
         if ((order.Status is OrderStatus.Pending or OrderStatus.Completed or OrderStatus.Paid)
             && !string.IsNullOrWhiteSpace(order.ReceiptNumber)
             && order.PaidAt is not null
+            && order.StripeCardPaymentVerifiedAt is not null
             && !string.IsNullOrWhiteSpace(order.PaymentMethod))
         {
             await _orderReceiptService.TrySendReceiptAsync(order.Id, cancellationToken);
             return order.Id;
         }
 
-        if (order.Status is not (OrderStatus.AwaitingPayment or OrderStatus.Pending or OrderStatus.Paid))
+        if (order.Status is not (OrderStatus.AwaitingPayment or OrderStatus.Pending or OrderStatus.Paid or OrderStatus.Completed))
         {
             throw new InvalidOperationException($"Order {order.Id} cannot be confirmed (status: {order.Status}).");
         }
@@ -283,6 +286,7 @@ internal sealed class StripePaymentService : IPaymentService
                 requestOptions: CreateStripeRequestOptions(order),
                 cancellationToken: cancellationToken);
             ValidateCheckoutSessionMatchesOrder(session, order);
+            await ValidateCheckoutCardPaymentAsync(session, order, cancellationToken);
 
             await ActivateOrderAfterPaymentAsync(
                 order,
@@ -316,6 +320,7 @@ internal sealed class StripePaymentService : IPaymentService
         }
 
         ValidatePaymentIntentMatchesOrder(intent, order);
+        await ValidateCardPaymentAsync(intent, order, cancellationToken);
 
         await ActivateOrderAfterPaymentAsync(
             order,
@@ -425,8 +430,11 @@ internal sealed class StripePaymentService : IPaymentService
         string? stripeSessionId,
         CancellationToken cancellationToken)
     {
-        if (order.Status is OrderStatus.AwaitingPayment or OrderStatus.Pending or OrderStatus.Paid)
+        if (order.Status is OrderStatus.AwaitingPayment or OrderStatus.Pending or OrderStatus.Paid or OrderStatus.Completed)
         {
+            order.StripeCardPaymentVerifiedAt ??= paidAt;
+            order.PaymentMethod = paymentMethod;
+            var originalStatus = order.Status;
             await _orderRepository.MarkAsPaidAsync(
                 order,
                 paidAt,
@@ -434,6 +442,11 @@ internal sealed class StripePaymentService : IPaymentService
                 stripePaymentIntentId,
                 stripeSessionId,
                 cancellationToken);
+            if (originalStatus == OrderStatus.Completed)
+            {
+                order.Status = originalStatus;
+                await _orderRepository.UpdateAsync(order, cancellationToken);
+            }
         }
 
         await _orderReceiptService.TrySendReceiptAsync(order.Id, cancellationToken);
@@ -618,6 +631,34 @@ internal sealed class StripePaymentService : IPaymentService
     private static long ToOre(decimal amount)
     {
         return (long)Math.Round(amount * 100m, MidpointRounding.AwayFromZero);
+    }
+
+    private async Task ValidateCheckoutCardPaymentAsync(Session session, DomainOrder order, CancellationToken cancellationToken)
+    {
+        // Sessions created by this backend only permit card. For older/mixed sessions,
+        // inspect the actual successful PaymentIntent instead of assuming its type.
+        if (session.PaymentMethodTypes is { Count: 1 } && session.PaymentMethodTypes[0] == "card") return;
+        if (string.IsNullOrWhiteSpace(session.PaymentIntentId))
+            throw new InvalidOperationException("Checkout session has no verifiable card payment.");
+        var intent = await new PaymentIntentService().GetAsync(session.PaymentIntentId,
+            requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
+        ValidatePaymentIntentMatchesOrder(intent, order);
+        await ValidateCardPaymentAsync(intent, order, cancellationToken);
+    }
+
+    private async Task ValidateCardPaymentAsync(PaymentIntent intent, DomainOrder order, CancellationToken cancellationToken)
+    {
+        // A succeeded, card-only intent proves the used type. Mixed-method legacy
+        // intents require looking up their actual payment method.
+        if (intent.PaymentMethodTypes is { Count: 1 } && intent.PaymentMethodTypes[0] == "card") return;
+        var method = intent.PaymentMethod;
+        if (method is null && !string.IsNullOrWhiteSpace(intent.PaymentMethodId))
+        {
+            method = await new PaymentMethodService().GetAsync(intent.PaymentMethodId,
+                requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
+        }
+        if (method?.Type != "card")
+            throw new InvalidOperationException("Payment is not a verified card payment.");
     }
 
     private static void ValidateCheckoutSessionMatchesOrder(Session session, DomainOrder order)
