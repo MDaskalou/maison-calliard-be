@@ -21,6 +21,8 @@ public sealed class Order
     public OrderStatus Status { get; set; } = OrderStatus.AwaitingPayment;
     public string? PaymentMethod { get; set; }
     public DateTime? PaidAt { get; set; }
+    // Set only by the server-verified Stripe card-payment path, never by admin status changes.
+    public DateTime? StripeCardPaymentVerifiedAt { get; set; }
     public bool IsPrinted { get; set; }
     public DateTime? ReceiptSentAt { get; set; }
     public DateTime? CustomerEmailSentAt { get; set; }

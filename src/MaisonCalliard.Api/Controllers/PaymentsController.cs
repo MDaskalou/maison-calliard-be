@@ -1,6 +1,7 @@
 using MaisonCalliard.Application.Orders;
 using MaisonCalliard.Application.Payments;
 using MaisonCalliard.Application.Payments.Dtos;
+using MaisonCalliard.Application.Receipts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Stripe;
@@ -115,6 +116,11 @@ public sealed class PaymentsController : ControllerBase
         catch (Stripe.StripeException)
         {
             return BadRequest();
+        }
+        catch (OrderReceiptDeliveryException ex)
+        {
+            _logger.LogWarning(ex, "Payment verified but email acceptance is pending; webhook should be retried.");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
     }
 }

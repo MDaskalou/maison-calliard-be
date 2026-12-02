@@ -17,5 +17,6 @@ public sealed class ReceiptOptions
     public string JarntorgetOrganizationNumber { get; set; } = "559570-1623";
     public string JarntorgetVatNumber { get; set; } = "SE556878500901";
     public string Phone { get; set; } = string.Empty;
+    // One address or a comma/semicolon-separated list of internal recipients.
     public string OrderNotificationEmail { get; set; } = string.Empty;
 }

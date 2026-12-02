@@ -27,13 +27,28 @@ internal sealed class ResendOrderReceiptSender : IOrderReceiptSender
         _logger = logger;
     }
 
-    public async Task<bool> SendAsync(
+    public Task<bool> SendAsync(
         string toEmail,
         string subject,
         string html,
         CancellationToken cancellationToken,
         string? fromEmail = null)
+        => SendCoreAsync([toEmail], subject, html, cancellationToken, fromEmail, null);
+
+    public Task<bool> SendToManyAsync(
+        IReadOnlyList<string> toEmails,
+        string subject,
+        string html,
+        CancellationToken cancellationToken,
+        string idempotencyKey)
+        => SendCoreAsync(toEmails, subject, html, cancellationToken, null, idempotencyKey);
+
+    private async Task<bool> SendCoreAsync(
+        IReadOnlyList<string> toEmails, string subject, string html,
+        CancellationToken cancellationToken, string? fromEmail, string? idempotencyKey)
     {
+        var toEmail = string.Join(", ", toEmails);
+        if (toEmails.Count == 0) return false;
         if (!_resendOptions.Enabled)
         {
             _logger.LogInformation(
@@ -67,7 +82,7 @@ internal sealed class ResendOrderReceiptSender : IOrderReceiptSender
         var payload = new ResendEmailRequest
         {
             From = from,
-            To = [toEmail],
+            To = toEmails.ToList(),
             Subject = subject,
             Html = html
         };
@@ -75,9 +90,13 @@ internal sealed class ResendOrderReceiptSender : IOrderReceiptSender
         var client = _httpClientFactory.CreateClient("Resend");
         using var request = new HttpRequestMessage(HttpMethod.Post, "emails");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _resendOptions.ApiKey);
+        if (idempotencyKey is not null)
+        {
+            request.Headers.Add("Idempotency-Key", idempotencyKey);
+        }
         request.Content = JsonContent.Create(payload);
 
-        var response = await client.SendAsync(request, cancellationToken);
+        using var response = await client.SendAsync(request, cancellationToken);
         if (response.IsSuccessStatusCode)
         {
             _logger.LogInformation("Resend accepted email to {Email}. Subject: {Subject}.", toEmail, subject);

@@ -13,7 +13,8 @@
 }
 ```
 
-4. Med `"Enabled": false` loggas mailet i konsolen istället för att skickas och ordern markeras inte som mailad.
+4. Med `"Enabled": false` skickas inget mejl och ordern markeras inte som mailad.
+   Webhooken svarar `503` för verifierade kortorder med kvarstående utskick.
 
 ## Stripe webhooks lokalt
 
@@ -30,9 +31,24 @@ Kopiera webhook signing secret (`whsec_...`) till `Stripe:WebhookSecret` i `apps
 `4242 4242 4242 4242` – godkänd betalning. Kunden får:
 
 - Stripes betalningskvitto (via `ReceiptEmail` på PaymentIntent)
-- Er orderbekräftelse (Resend), högst ett tack vare `ReceiptSentAt`
+- Er orderbekräftelse (Resend), med tidsstämplar för redan accepterade utskick
 
 ## Verifiera idempotens
 
 1. Genomför en beställning med webhook + confirm – kontrollera att bara **ett** ordermail skickas.
 2. I databasen: `Orders.ReceiptSentAt` ska vara satt efter lyckat utskick.
+
+## Automatiserade tester utan externa utskick
+
+Kör `dotnet test MaisonCalliard.slnx`. Mottagartesterna använder en falsk lokal
+HTTP-handler; inga Resend-anrop eller betalningar görs. De täcker separata
+kund-/internmottagare, flera adresser, äldre konfiguration, prioritet, validering,
+API-/nätverksfel och återförsök. Signerade lyckade webhooks testas genom controller,
+med `503` vid internt mejlfel och `200` när återförsöket accepterats utan nytt kundkvitto.
+Signerade misslyckade Stripe-händelser, manuella betalningsmarkeringar och svensk
+vinter-/sommartid inklusive datumskifte testas också lokalt. Migreringens modell
+och PostgreSQL-skript kontrolleras utan databasanslutning.
+
+Utskickstidsstämplarna betyder API-acceptans, inte faktisk leverans.
+Se [Azure-anvisningen](azure-resend-settings.md) för idempotensbegränsningar och
+kontroll efter senare godkänd deploy.
