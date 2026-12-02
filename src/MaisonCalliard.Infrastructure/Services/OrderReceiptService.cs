@@ -41,6 +41,12 @@ internal sealed class OrderReceiptService : IOrderReceiptService
             return;
         }
 
+        if (!IsPaidOrder(order))
+        {
+            _logger.LogWarning("Skipping paid-order emails for unpaid order {OrderId}.", order.Id);
+            return;
+        }
+
         _logger.LogInformation("Order {OrderId} status is {Status} at receipt send time.", order.Id, order.Status);
 
         var customerEmailSentAt = order.CustomerEmailSentAt ?? order.ReceiptSentAt;
@@ -49,14 +55,7 @@ internal sealed class OrderReceiptService : IOrderReceiptService
             order.CustomerEmailSentAt = order.ReceiptSentAt;
         }
 
-        if (order.Status is not (OrderStatus.Pending or OrderStatus.Completed or OrderStatus.Paid))
-        {
-            _logger.LogWarning(
-                "Skipping customer receipt for {OrderId}; unexpected status {Status}. Cafe notification will still be attempted if not already sent.",
-                order.Id,
-                order.Status);
-        }
-        else if (customerEmailSentAt is null && string.IsNullOrWhiteSpace(order.Email))
+        if (customerEmailSentAt is null && string.IsNullOrWhiteSpace(order.Email))
         {
             _logger.LogWarning("Order {OrderId} has no email; receipt skipped.", orderId);
         }
@@ -81,13 +80,24 @@ internal sealed class OrderReceiptService : IOrderReceiptService
             await TrySendInternalNotificationAsync(order, cancellationToken);
         }
 
+        // Persist accepted sends before failing the webhook so its retry only
+        // attempts notifications still pending in the database.
         await _orderRepository.UpdateAsync(order, cancellationToken);
+        if (order.InternalNotificationSentAt is null || order.CustomerEmailSentAt is null)
+        {
+            throw new OrderReceiptDeliveryException("Paid-order email acceptance is still pending.");
+        }
     }
 
     public async Task ResendReceiptAsync(Guid orderId, CancellationToken cancellationToken = default)
     {
         var order = await _orderRepository.GetByIdAsync(orderId, cancellationToken)
             ?? throw new KeyNotFoundException($"Order {orderId} not found.");
+
+        if (!IsPaidOrder(order))
+        {
+            throw new InvalidOperationException("Ordern är inte betald.");
+        }
 
         var email = NormalizeEmail(order.Email);
         if (email is null)
@@ -127,12 +137,10 @@ internal sealed class OrderReceiptService : IOrderReceiptService
 
     private async Task TrySendInternalNotificationAsync(Order order, CancellationToken cancellationToken)
     {
-        var cafeEmail = GetOrderNotificationEmail();
-        if (string.IsNullOrWhiteSpace(cafeEmail))
+        var recipients = GetOrderNotificationEmails();
+        if (recipients.Count == 0)
         {
-            _logger.LogWarning(
-                "ORDER_NOTIFICATION_EMAIL or Receipt:OrderNotificationEmail is not configured; cafe order notification skipped for {OrderId}.",
-                order.Id);
+            _logger.LogWarning("Internal notification recipients are missing or invalid for {OrderId}.", order.Id);
             return;
         }
 
@@ -140,27 +148,36 @@ internal sealed class OrderReceiptService : IOrderReceiptService
         var subject = InternalOrderNotificationEmailRenderer.RenderSubject(model);
         var html = InternalOrderNotificationEmailRenderer.RenderHtml(model);
 
-        _logger.LogInformation("Trying to send cafe order notification for {OrderId} to {Email}.", order.Id, cafeEmail);
-
-        var sent = await _sender.SendAsync(cafeEmail, subject, html, cancellationToken);
-        if (!sent)
+        // A single provider request covers the complete recipient set. A rejection must
+        // leave the shared timestamp unset so a later payment callback can retry it.
+        bool accepted;
+        try
         {
-            _logger.LogWarning(
-                "Cafe order notification was not sent for {OrderId} to {Email}.",
-                order.Id,
-                cafeEmail);
+            accepted = await _sender.SendToManyAsync(
+                recipients, subject, html, cancellationToken, $"internal-order/{order.Id:N}");
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(ex, "Internal notification request failed for {OrderId}.", order.Id);
+            return;
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Internal notification request timed out for {OrderId}.", order.Id);
             return;
         }
 
-        order.InternalNotificationSentAt = DateTime.UtcNow;
-        _logger.LogInformation(
-            "Cafe order notification sent for {OrderId} to {Email}.",
-            order.Id,
-            cafeEmail);
+        if (accepted)
+        {
+            order.InternalNotificationSentAt = DateTime.UtcNow;
+            _logger.LogInformation("Resend accepted internal notification for {OrderId}.", order.Id);
+        }
     }
 
-    private string GetOrderNotificationEmail()
+    private IReadOnlyList<string> GetOrderNotificationEmails()
     {
+        // Preserve the existing override order. Each setting now accepts a CSV or
+        // semicolon-separated list, including the legacy single-address setting.
         var candidates = new[]
         {
             _configuration["ORDER_NOTIFICATION_EMAIL"],
@@ -168,9 +185,26 @@ internal sealed class OrderReceiptService : IOrderReceiptService
             _configuration["Receipt:OrderNotificationEmail"],
             _receiptOptions.OrderNotificationEmail
         };
+        var configured = candidates.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        if (configured is null) return [];
 
-        return candidates.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
+        var recipients = new List<string>();
+        foreach (var value in configured.Split([',', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var email = NormalizeEmail(value);
+            // Fail the whole internal configuration rather than silently omitting a recipient.
+            if (email is null) return [];
+            if (!recipients.Contains(email, StringComparer.OrdinalIgnoreCase)) recipients.Add(email);
+        }
+        return recipients;
     }
+
+    private static bool IsPaidOrder(Order order) =>
+        order.Status is (OrderStatus.Pending or OrderStatus.Completed or OrderStatus.Paid)
+        && order.StripeCardPaymentVerifiedAt is not null
+        && order.PaidAt is not null
+        && !string.IsNullOrWhiteSpace(order.ReceiptNumber)
+        && !string.IsNullOrWhiteSpace(order.PaymentMethod);
 
     private static string? NormalizeEmail(string? email)
     {
@@ -195,7 +229,13 @@ internal sealed class OrderReceiptService : IOrderReceiptService
 
     private static OrderReceiptModel MapToModel(Order order)
     {
-        var pickupLocal = order.PickupDateTime.ToLocalTime();
+        // PostgreSQL timestamp with time zone values represent UTC instants.
+        // Treat unspecified legacy/test values as UTC rather than using the host zone.
+        var pickupUtc = order.PickupDateTime.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(order.PickupDateTime, DateTimeKind.Utc)
+            : order.PickupDateTime.ToUniversalTime();
+        var pickupLocal = TimeZoneInfo.ConvertTimeFromUtc(
+            pickupUtc, TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm"));
         return new OrderReceiptModel
         {
             OrderId = order.Id,

@@ -58,6 +58,10 @@ public sealed class OrderReceiptServiceResendTests
                 It.IsAny<string?>()))
             .ReturnsAsync(true);
 
+        _senderMock.Setup(s => s.SendToManyAsync(
+            It.IsAny<IReadOnlyList<string>>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<CancellationToken>(), It.IsAny<string>())).ReturnsAsync(true);
+
         await sut.TrySendReceiptAsync(order.Id);
 
         order.CustomerEmailSentAt.Should().NotBeNull();
@@ -71,13 +75,12 @@ public sealed class OrderReceiptServiceResendTests
                 It.IsAny<string?>()),
             Times.Once);
         _senderMock.Verify(
-            s => s.SendAsync(
-                cafeEmail,
+            s => s.SendToManyAsync(
+                It.Is<IReadOnlyList<string>>(emails => emails.Count == 1 && emails[0] == cafeEmail),
                 It.Is<string>(subject => subject.Contains("Ny best")),
                 It.Is<string>(html => html.Contains("Anna Test") && html.Contains("anna@example.com")),
                 It.IsAny<CancellationToken>(),
-                It.IsAny<string?>()),
-            Times.Once);
+                $"internal-order/{order.Id:N}"), Times.Once);
         _orderRepositoryMock.Verify(r => r.UpdateAsync(order, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -192,6 +195,8 @@ public sealed class OrderReceiptServiceResendTests
         {
             Id = orderId,
             ReceiptNumber = "MC-2026-000123",
+            PaidAt = DateTime.UtcNow,
+            StripeCardPaymentVerifiedAt = DateTime.UtcNow,
             Email = "anna@example.com",
             CustomerName = "Anna Test",
             CustomerAddress = "Testgatan 1",

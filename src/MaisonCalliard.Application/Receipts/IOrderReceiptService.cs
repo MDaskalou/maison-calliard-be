@@ -15,6 +15,14 @@ public interface IOrderReceiptService
 
 public interface IOrderReceiptSender
 {
+    /// <summary>Returns true when the provider accepts the entire request, not on delivery.</summary>
+    Task<bool> SendToManyAsync(
+        IReadOnlyList<string> toEmails,
+        string subject,
+        string html,
+        CancellationToken cancellationToken,
+        string idempotencyKey);
+
     Task<bool> SendAsync(
         string toEmail,
         string subject,
