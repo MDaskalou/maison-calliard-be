@@ -18,7 +18,10 @@ internal sealed class OrderRepository : IOrderRepository
 
     public async Task<IReadOnlyList<Order>> GetAllAsync(bool includeArchived = false, CancellationToken cancellationToken = default)
     {
-        var query = _context.Orders.Include(o => o.Items).AsQueryable();
+        var query = _context.Orders
+            .Where(o => o.PaidAt != null)
+            .Include(o => o.Items)
+            .AsQueryable();
         if (!includeArchived)
         {
             query = query.Where(o => o.ArchivedAt == null);
