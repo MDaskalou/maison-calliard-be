@@ -24,10 +24,13 @@ jobs:
           dotnet-version: '10.x'
 
       - name: Build with dotnet
-        run: dotnet build --configuration Release
+        run: dotnet build src/MaisonCalliard.Api/MaisonCalliard.Api.csproj --configuration Release
+
+      - name: Test backend
+        run: dotnet test tests/MaisonCalliard.UnitTests/MaisonCalliard.UnitTests.csproj --configuration Release
 
       - name: dotnet publish
-        run: dotnet publish -c Release -o "${{env.DOTNET_ROOT}}/myapp"
+        run: dotnet publish src/MaisonCalliard.Api/MaisonCalliard.Api.csproj --no-build -c Release -o "${{env.DOTNET_ROOT}}/myapp"
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
