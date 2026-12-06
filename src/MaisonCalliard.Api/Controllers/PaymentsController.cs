@@ -35,6 +35,10 @@ public sealed class PaymentsController : ControllerBase
             var result = await _paymentService.CreateSessionAsync(request, cancellationToken);
             return Ok(result);
         }
+        catch (PaymentPreparationException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { title = PaymentPreparationException.RetryMessage });
+        }
         catch (ArgumentException ex)
         {
             return BadRequest(new { title = ex.Message });
@@ -72,6 +76,10 @@ public sealed class PaymentsController : ControllerBase
         {
             var result = await _paymentService.CreatePaymentIntentAsync(request, cancellationToken);
             return Ok(result);
+        }
+        catch (PaymentPreparationException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { title = PaymentPreparationException.RetryMessage });
         }
         catch (InvalidOperationException ex)
         {

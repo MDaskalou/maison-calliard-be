@@ -2,6 +2,13 @@ namespace MaisonCalliard.Domain.Entities;
 
 public sealed class CartItem
 {
+    // Historical values, independent of the current catalogue and its lifetime.
+    public Guid? DesignId { get; set; }
+    public string? DesignName { get; set; }
+    public string? DesignNameSe { get; set; }
+    public string? DesignNameEn { get; set; }
+    public string? DesignImageUrl { get; set; }
+    public string? DesignImagePosition { get; set; }
     public Guid Id { get; set; }
     public Guid OrderId { get; set; }
     public string CartId { get; set; } = string.Empty;

@@ -32,6 +32,19 @@ public sealed class OrderDto
 
 public sealed class CartItemDto
 {
+    private Guid? _designId;
+    public Guid? DesignId
+    {
+        get => _designId;
+        set { _designId = value; DesignIdSpecified = true; }
+    }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DesignIdSpecified { get; private set; }
+    public string? DesignName { get; set; }
+    public string? DesignNameSe { get; set; }
+    public string? DesignNameEn { get; set; }
+    public string? DesignImageUrl { get; set; }
+    public string? DesignImagePosition { get; set; }
     public string CartId { get; set; } = string.Empty;
     public string ProductId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;

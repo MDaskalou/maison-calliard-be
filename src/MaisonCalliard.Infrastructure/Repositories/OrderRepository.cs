@@ -89,6 +89,12 @@ internal sealed class OrderRepository : IOrderRepository
                 existing.ProductId = incoming.ProductId;
                 existing.Name = incoming.Name;
                 existing.ImageUrl = incoming.ImageUrl;
+                existing.DesignId = incoming.DesignId;
+                existing.DesignName = incoming.DesignName;
+                existing.DesignNameSe = incoming.DesignNameSe;
+                existing.DesignNameEn = incoming.DesignNameEn;
+                existing.DesignImageUrl = incoming.DesignImageUrl;
+                existing.DesignImagePosition = incoming.DesignImagePosition;
                 existing.OptionLabel = incoming.OptionLabel;
                 existing.Price = incoming.Price;
                 existing.Quantity = incoming.Quantity;
@@ -111,6 +117,12 @@ internal sealed class OrderRepository : IOrderRepository
                 ProductId = incoming.ProductId,
                 Name = incoming.Name,
                 ImageUrl = incoming.ImageUrl,
+                DesignId = incoming.DesignId,
+                DesignName = incoming.DesignName,
+                DesignNameSe = incoming.DesignNameSe,
+                DesignNameEn = incoming.DesignNameEn,
+                DesignImageUrl = incoming.DesignImageUrl,
+                DesignImagePosition = incoming.DesignImagePosition,
                 OptionLabel = incoming.OptionLabel,
                 Price = incoming.Price,
                 Quantity = incoming.Quantity,

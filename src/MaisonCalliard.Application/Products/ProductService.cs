@@ -140,11 +140,12 @@ internal sealed class ProductService : IProductService
         var product = await _productRepository.GetByIdAsync(id, cancellationToken)
             ?? throw new KeyNotFoundException($"Product {id} not found.");
 
-        var imageUrl = product.ImageUrl;
+        var imageUrls = product.Designs.Select(d => d.ImageUrl).Append(product.ImageUrl)
+            .Where(url => !string.IsNullOrWhiteSpace(url)).Distinct().ToList();
         await _productRepository.DeleteAsync(product, cancellationToken);
 
-        // Best-effort cleanup — product is already removed from the database.
-        if (!string.IsNullOrEmpty(imageUrl))
+        // Historical references are retained by the storage decorator.
+        foreach (var imageUrl in imageUrls)
         {
             try
             {
@@ -172,6 +173,9 @@ internal sealed class ProductService : IProductService
         return new ProductDto
         {
             Id = product.Id,
+            Designs = product.Designs.OrderBy(d => d.SortOrder).ThenBy(d => d.Id).Select(ProductDesignService.MapToDto).ToList(),
+            DesignSelectionRequired = product.Designs.Count(d => d.IsAvailable) > 1,
+            CanOrder = product.IsAvailable && (product.Designs.Count == 0 || product.Designs.Any(d => d.IsAvailable)),
             Name = new LocalizedTextDto { Se = product.Name.Se, En = product.Name.En },
             Description = new LocalizedTextDto { Se = product.Description.Se, En = product.Description.En },
             Category = product.Category,

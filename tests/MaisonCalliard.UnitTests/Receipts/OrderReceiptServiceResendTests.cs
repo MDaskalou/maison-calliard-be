@@ -29,6 +29,21 @@ public sealed class OrderReceiptServiceResendTests
     }
 
     [Fact]
+    public async Task ResendUsesStoredDesignNameWithoutCatalogueLookup()
+    {
+        var order = CreateOrder();
+        order.Items[0].DesignId = Guid.NewGuid();
+        order.Items[0].DesignName = "Historical design";
+        order.Items[0].DesignNameSe = "Sparad design";
+        _orderRepositoryMock.Setup(r => r.GetByIdAsync(order.Id, It.IsAny<CancellationToken>())).ReturnsAsync(order);
+        _senderMock.Setup(s => s.SendAsync(order.Email, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+            .ReturnsAsync(true);
+        await _sut.ResendReceiptAsync(order.Id);
+        _senderMock.Verify(s => s.SendAsync(order.Email, It.IsAny<string>(),
+            It.Is<string>(html => html.Contains("Sparad design")), It.IsAny<CancellationToken>(), It.IsAny<string?>()), Times.Once);
+    }
+
+    [Fact]
     public async Task TrySendReceiptAsync_WhenCafeNotificationEmailIsConfigured_SendsCustomerAndCafeEmails()
     {
         var order = CreateOrder();
@@ -70,15 +85,15 @@ public sealed class OrderReceiptServiceResendTests
             s => s.SendAsync(
                 cafeEmail,
                 It.Is<string>(subject => subject.Contains("Orderbekr")),
-                It.Is<string>(html => html.Contains("Kundkopia") && html.Contains("Chokladtarta")),
+                It.Is<string>(html => html.Contains("Kundkopia") && html.Contains("Chokladtarta") && html.Contains("<html lang=\"sv\">")),
                 It.IsAny<CancellationToken>(),
                 It.IsAny<string?>()),
             Times.Once);
         _senderMock.Verify(
             s => s.SendToManyAsync(
                 It.Is<IReadOnlyList<string>>(emails => emails.Count == 1 && emails[0] == cafeEmail),
-                It.Is<string>(subject => subject.Contains("Ny best")),
-                It.Is<string>(html => html.Contains("Anna Test") && html.Contains("anna@example.com")),
+                It.Is<string>(subject => subject.StartsWith("New order received - ")),
+                It.Is<string>(html => html.Contains("Anna Test") && html.Contains("anna@example.com") && html.Contains("<html lang=\"en\">")),
                 It.IsAny<CancellationToken>(),
                 $"internal-order/{order.Id:N}"), Times.Once);
         _orderRepositoryMock.Verify(r => r.UpdateAsync(order, It.IsAny<CancellationToken>()), Times.Once);

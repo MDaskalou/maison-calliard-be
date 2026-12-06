@@ -17,3 +17,4 @@ appsettings.Local.json
 
 # Ignorera Claude/AI-verktygens tillfälliga filer (eftersom du har en .claude-mapp)
 .claude/
+.local/

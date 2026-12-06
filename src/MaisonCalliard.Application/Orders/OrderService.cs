@@ -108,8 +108,40 @@ internal sealed class OrderService : IOrderService
         var orderItems = new List<CartItem>();
         foreach (var item in request.Items)
         {
-            orderItems.Add(await CreateVerifiedOrderItemAsync(item, cancellationToken));
+            var existing = order.Items.FirstOrDefault(i => i.CartId == item.CartId.Trim()
+                && !string.IsNullOrWhiteSpace(item.CartId));
+            if (existing is not null && Guid.TryParse(existing.ProductId, out var existingProductId)
+                && existingProductId == Guid.Parse(item.ProductId) && existing.OptionLabel == item.OptionLabel
+                && (!item.DesignIdSpecified || item.DesignId == existing.DesignId))
+            {
+                // Preserve snapshots even if the catalogue entry is renamed, disabled or deleted.
+                orderItems.Add(new CartItem
+                {
+                    CartId = existing.CartId, ProductId = existing.ProductId, Name = existing.Name,
+                    ImageUrl = existing.ImageUrl, OptionLabel = existing.OptionLabel, Price = existing.Price,
+                    TaxRate = existing.TaxRate, Quantity = item.Quantity, IsPaid = ResolveIsPaid(item.IsPaid),
+                    DesignId = existing.DesignId, DesignName = existing.DesignName,
+                    DesignNameSe = existing.DesignNameSe, DesignNameEn = existing.DesignNameEn,
+                    DesignImageUrl = existing.DesignImageUrl, DesignImagePosition = existing.DesignImagePosition
+                });
+            }
+            else
+            {
+                var verified = await CreateVerifiedOrderItemAsync(item, cancellationToken);
+                // Changing just the design does not reprice an already ordered size.
+                if (existing is not null && existing.ProductId == verified.ProductId
+                    && existing.OptionLabel == verified.OptionLabel)
+                {
+                    verified.Name = existing.Name;
+                    verified.ImageUrl = existing.ImageUrl;
+                    verified.Price = existing.Price;
+                    verified.TaxRate = existing.TaxRate;
+                }
+                orderItems.Add(verified);
+            }
         }
+
+        var designChanged = orderItems.Any(i => order.Items.Any(old => old.CartId == i.CartId && old.DesignId != i.DesignId));
 
         order.PickupDateTime = request.PickupDateTime;
         order.Location = request.Location;
@@ -126,7 +158,7 @@ internal sealed class OrderService : IOrderService
         order.StripeSessionId = stripeSessionId;
         order.StripePaymentIntentId = stripePaymentIntentId;
         order.ReceiptNumber = receiptNumber;
-        order.IsPrinted = isPrinted;
+        order.IsPrinted = designChanged ? false : isPrinted;
         order.CustomerAddress = customerAddress;
         order.ReceiptSentAt = receiptSentAt;
         order.CustomerEmailSentAt = customerEmailSentAt;
@@ -246,6 +278,12 @@ internal sealed class OrderService : IOrderService
                 ProductId = i.ProductId,
                 Name = i.Name,
                 ImageUrl = i.ImageUrl,
+                DesignId = i.DesignId,
+                DesignName = i.DesignName,
+                DesignNameSe = i.DesignNameSe,
+                DesignNameEn = i.DesignNameEn,
+                DesignImageUrl = i.DesignImageUrl,
+                DesignImagePosition = i.DesignImagePosition,
                 OptionLabel = i.OptionLabel,
                 Price = i.Price,
                 UnitPrice = i.Price,
@@ -289,6 +327,7 @@ internal sealed class OrderService : IOrderService
 
     private static void ValidateCreateOrderRequest(CreateOrderRequest request)
     {
+        ValidateCartIds(request.Items);
         if (request.Items.Count == 0)
         {
             throw new ArgumentException("At least one order item is required.");
@@ -310,6 +349,7 @@ internal sealed class OrderService : IOrderService
 
     private static void ValidateUpdateOrderRequest(UpdateOrderRequest request)
     {
+        ValidateCartIds(request.Items);
         if (request.Items.Count == 0)
         {
             throw new ArgumentException("At least one order item is required.");
@@ -329,6 +369,14 @@ internal sealed class OrderService : IOrderService
         }
     }
 
+    private static void ValidateCartIds(IEnumerable<CartItemDto> items)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+            if (!string.IsNullOrWhiteSpace(item.CartId) && !ids.Add(item.CartId.Trim()))
+                throw new ArgumentException("CartId must be unique within an order.");
+    }
+
     private async Task<CartItem> CreateVerifiedOrderItemAsync(CartItemDto item, CancellationToken cancellationToken)
     {
         var productId = Guid.Parse(item.ProductId);
@@ -338,6 +386,20 @@ internal sealed class OrderService : IOrderService
         if (!product.IsAvailable)
         {
             throw new ArgumentException($"Product {item.ProductId} is not available.");
+        }
+
+        ProductDesign? design = null;
+        if (item.DesignId.HasValue)
+        {
+            design = product.Designs.SingleOrDefault(d => d.Id == item.DesignId && d.ProductId == product.Id && d.IsAvailable)
+                ?? throw new ArgumentException("Design is not available for this product.");
+        }
+        else if (product.Designs.Count > 0)
+        {
+            var available = product.Designs.Where(d => d.IsAvailable).ToList();
+            if (available.Count == 0) throw new ArgumentException("This product has no available designs.");
+            if (available.Count > 1) throw new ArgumentException("A design must be selected for this product.");
+            design = available[0];
         }
 
         var option = product.PriceOptions.FirstOrDefault(priceOption =>
@@ -364,6 +426,12 @@ internal sealed class OrderService : IOrderService
             ProductId = product.Id.ToString(),
             Name = string.IsNullOrWhiteSpace(product.Name.Se) ? product.Name.En : product.Name.Se,
             ImageUrl = product.ImageUrl,
+            DesignId = design?.Id,
+            DesignName = design?.Name,
+            DesignNameSe = design?.NameSe,
+            DesignNameEn = design?.NameEn,
+            DesignImageUrl = design?.ImageUrl,
+            DesignImagePosition = design?.ImagePosition,
             OptionLabel = option.Label,
             Price = option.Price,
             Quantity = item.Quantity,

@@ -5,6 +5,7 @@ namespace MaisonCalliard.Domain.Entities;
 
 public sealed class Product
 {
+    public List<ProductDesign> Designs { get; set; } = [];
     public Guid Id { get; set; }
     public LocalizedText Name { get; set; } = new();
     public LocalizedText Description { get; set; } = new();

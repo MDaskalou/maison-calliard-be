@@ -17,7 +17,7 @@ namespace MaisonCalliard.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.18")
+                .HasAnnotation("ProductVersion", "9.0.23")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -51,6 +51,24 @@ namespace MaisonCalliard.Infrastructure.Migrations
 
                     b.Property<string>("CartId")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("DesignId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DesignImagePosition")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DesignImageUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DesignName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DesignNameEn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DesignNameSe")
                         .HasColumnType("text");
 
                     b.Property<string>("ImageUrl")
@@ -304,6 +322,49 @@ namespace MaisonCalliard.Infrastructure.Migrations
                     b.ToTable("Products");
                 });
 
+            modelBuilder.Entity("MaisonCalliard.Domain.Entities.ProductDesign", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ImagePosition")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ImageUrl")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsAvailable")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("NameEn")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("NameSe")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId", "SortOrder");
+
+                    b.ToTable("ProductDesigns");
+                });
+
             modelBuilder.Entity("MaisonCalliard.Domain.Entities.ReceiptSequence", b =>
                 {
                     b.Property<int>("Year")
@@ -527,9 +588,23 @@ namespace MaisonCalliard.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MaisonCalliard.Domain.Entities.ProductDesign", b =>
+                {
+                    b.HasOne("MaisonCalliard.Domain.Entities.Product", null)
+                        .WithMany("Designs")
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("MaisonCalliard.Domain.Entities.Order", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("MaisonCalliard.Domain.Entities.Product", b =>
+                {
+                    b.Navigation("Designs");
                 });
 #pragma warning restore 612, 618
         }

@@ -4,6 +4,9 @@ namespace MaisonCalliard.Application.Products.Dtos;
 
 public sealed class ProductDto
 {
+    public List<ProductDesignDto> Designs { get; set; } = [];
+    public bool DesignSelectionRequired { get; set; }
+    public bool CanOrder { get; set; }
     public Guid Id { get; set; }
     public LocalizedTextDto Name { get; set; } = new();
     public LocalizedTextDto Description { get; set; } = new();

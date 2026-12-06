@@ -41,10 +41,12 @@ internal sealed class ExistingImageOptimizationService : IExistingImageOptimizat
         var news = await _dbContext.NewsItems.ToListAsync(cancellationToken);
         var menu = await _dbContext.MenuItems.ToListAsync(cancellationToken);
         var products = await _dbContext.Products.ToListAsync(cancellationToken);
+        var designs = await _dbContext.ProductDesigns.ToListAsync(cancellationToken);
 
         var references = news.Select(item => new ImageReference(() => item.ImageUrl, value => item.ImageUrl = value))
             .Concat(menu.Select(item => new ImageReference(() => item.ImageUrl, value => item.ImageUrl = value)))
             .Concat(products.Select(item => new ImageReference(() => item.ImageUrl, value => item.ImageUrl = value)))
+            .Concat(designs.Select(item => new ImageReference(() => item.ImageUrl, value => item.ImageUrl = value)))
             .Where(reference => !string.IsNullOrWhiteSpace(reference.Url))
             .GroupBy(reference => reference.Url, StringComparer.OrdinalIgnoreCase);
 

@@ -51,7 +51,7 @@ internal static class OrderReceiptEmailRenderer
               <table role="presentation" width="100%" style="margin-bottom:16px;">
                 <tr>
                   <td>
-                    <p style="margin:0;font-size:18px;font-weight:bold;">{WebUtility.HtmlEncode(line.Name)}</p>
+                    <p style="margin:0;font-size:18px;font-weight:bold;">{line.Quantity} × {WebUtility.HtmlEncode(line.Name)}{(string.IsNullOrWhiteSpace(line.DesignName) ? "" : " · " + WebUtility.HtmlEncode(line.DesignName))}</p>
                     <p style="margin:4px 0 0;font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#A67B5B;font-family:Arial,sans-serif;">{WebUtility.HtmlEncode(line.OptionLabel)}</p>
                   </td>
                   <td align="right" style="font-size:16px;font-weight:bold;white-space:nowrap;">{lineTotal:0} kr</td>

@@ -14,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<INewsService, NewsService>();
         services.AddScoped<IMenuService, MenuService>();
         services.AddScoped<IProductService, ProductService>();
+        services.AddScoped<IProductDesignService, ProductDesignService>();
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<ISettingsService, SettingsService>();
 

@@ -1,5 +1,6 @@
 using MaisonCalliard.Application.Orders;
 using MaisonCalliard.Application.Orders.Dtos;
+using MaisonCalliard.Application.Payments;
 using MaisonCalliard.Application.Receipts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -67,6 +68,10 @@ public sealed class OrdersController : ControllerBase
         {
             _logger.LogWarning(ex, "Checkout draft {OrderId} can no longer be reused.", id);
             return Conflict(new { message = ex.Message });
+        }
+        catch (PaymentPreparationException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = PaymentPreparationException.RetryMessage });
         }
         catch (InvalidOperationException ex) when (ex.Message == CheckoutUpdateMessages.NotUpdatable)
         {

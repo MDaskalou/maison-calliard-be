@@ -12,7 +12,7 @@ internal static class InternalOrderNotificationEmailRenderer
             ? order.ShortOrderId
             : order.ReceiptNumber;
 
-        return $"Ny beställning har kommit in - {reference}";
+        return $"New order received - {reference}";
     }
 
     public static string RenderHtml(OrderReceiptModel order)
@@ -20,7 +20,7 @@ internal static class InternalOrderNotificationEmailRenderer
         var sb = new StringBuilder();
         sb.Append("""
             <!DOCTYPE html>
-            <html lang="sv">
+            <html lang="en">
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -34,27 +34,27 @@ internal static class InternalOrderNotificationEmailRenderer
 
         sb.Append($"""
                       <tr><td>
-                        <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">Ny beställning har kommit in</h1>
+                        <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">New order received</h1>
                         <p style="margin:0 0 20px;color:#7b6757;">{Value(order.ReceiptNumber)} · {WebUtility.HtmlEncode(order.OrderId.ToString())}</p>
                       </td></tr>
             """);
 
-        AppendSection(sb, "Kund", [
-            ("Namn", order.CustomerName),
-            ("Adress", order.CustomerAddress),
-            ("Telefon", order.Phone),
-            ("E-post", order.CustomerEmail)
+        AppendSection(sb, "Customer", [
+            ("Name", order.CustomerName),
+            ("Address", order.CustomerAddress),
+            ("Phone", order.Phone),
+            ("Email", order.CustomerEmail)
         ]);
 
         sb.Append("""
                       <tr><td style="padding:18px 0 8px;">
-                        <h2 style="margin:0 0 10px;font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:#8d6d54;">Produkter</h2>
+                        <h2 style="margin:0 0 10px;font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:#8d6d54;">Items</h2>
                         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">
                           <tr>
-                            <th align="left" style="padding:8px;border-bottom:1px solid #eadfd4;">Produkt</th>
-                            <th align="left" style="padding:8px;border-bottom:1px solid #eadfd4;">Val</th>
-                            <th align="right" style="padding:8px;border-bottom:1px solid #eadfd4;">Antal</th>
-                            <th align="right" style="padding:8px;border-bottom:1px solid #eadfd4;">Rad</th>
+                            <th align="left" style="padding:8px;border-bottom:1px solid #eadfd4;">Product</th>
+                            <th align="left" style="padding:8px;border-bottom:1px solid #eadfd4;">Size</th>
+                            <th align="right" style="padding:8px;border-bottom:1px solid #eadfd4;">Quantity</th>
+                            <th align="right" style="padding:8px;border-bottom:1px solid #eadfd4;">Line total</th>
                           </tr>
             """);
 
@@ -62,10 +62,10 @@ internal static class InternalOrderNotificationEmailRenderer
         {
             sb.Append($"""
                           <tr>
-                            <td style="padding:8px;border-bottom:1px solid #f1e9e1;">{Value(line.Name)}</td>
+                            <td style="padding:8px;border-bottom:1px solid #f1e9e1;">{Value(line.Name)}{(string.IsNullOrWhiteSpace(line.DesignName) ? "" : " · " + Value(line.DesignName))}</td>
                             <td style="padding:8px;border-bottom:1px solid #f1e9e1;">{Value(line.OptionLabel)}</td>
                             <td align="right" style="padding:8px;border-bottom:1px solid #f1e9e1;">{line.Quantity}</td>
-                            <td align="right" style="padding:8px;border-bottom:1px solid #f1e9e1;">{line.Price * line.Quantity:0.##} kr</td>
+                            <td align="right" style="padding:8px;border-bottom:1px solid #f1e9e1;">{line.Price * line.Quantity:0.##} SEK</td>
                           </tr>
                 """);
         }
@@ -75,12 +75,12 @@ internal static class InternalOrderNotificationEmailRenderer
                       </td></tr>
             """);
 
-        AppendSection(sb, "Upphämtning och betalning", [
-            ("Hämtas", $"{order.PickupDate} {order.PickupTime}"),
-            ("Plats", order.Location),
-            ("Kommentar", order.Message),
-            ("Totalbelopp", $"{order.Total:0.##} kr"),
-            ("Betalningsmetod", order.PaymentMethod)
+        AppendSection(sb, "Pickup and payment", [
+            ("Pickup", $"{order.PickupDate} {order.PickupTime}"),
+            ("Location", order.Location),
+            ("Customer note", order.Message),
+            ("Total amount", $"{order.Total:0.##} SEK"),
+            ("Payment method", order.PaymentMethod == "Stripe kortbetalning" ? "Stripe card payment" : order.PaymentMethod)
         ]);
 
         sb.Append("""
