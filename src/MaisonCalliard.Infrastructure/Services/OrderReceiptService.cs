@@ -5,6 +5,7 @@ using MaisonCalliard.Domain.Enums;
 using MaisonCalliard.Domain.Repositories;
 using MaisonCalliard.Infrastructure.Options;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -17,19 +18,31 @@ internal sealed class OrderReceiptService : IOrderReceiptService
     private readonly ReceiptOptions _receiptOptions;
     private readonly IConfiguration _configuration;
     private readonly ILogger<OrderReceiptService> _logger;
+    private readonly bool _skipDisabledTestEmails;
 
     public OrderReceiptService(
         IOrderRepository orderRepository,
         IOrderReceiptSender sender,
         IOptions<ReceiptOptions> receiptOptions,
         IConfiguration configuration,
-        ILogger<OrderReceiptService> logger)
+        ILogger<OrderReceiptService> logger,
+        IHostEnvironment? environment = null)
     {
         _orderRepository = orderRepository;
         _sender = sender;
         _receiptOptions = receiptOptions.Value;
         _configuration = configuration;
         _logger = logger;
+        var stripeKeys = configuration.GetSection("Stripe").AsEnumerable()
+            .Where(item => item.Key.EndsWith(":SecretKey", StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Value)
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .ToArray();
+        _skipDisabledTestEmails = environment is not null
+            && (environment.IsDevelopment() || environment.IsStaging())
+            && configuration.GetValue<bool?>("Resend:Enabled") == false
+            && stripeKeys.Length > 0
+            && stripeKeys.All(key => key!.StartsWith("sk_test_", StringComparison.Ordinal));
     }
 
     public async Task TrySendReceiptAsync(Guid orderId, CancellationToken cancellationToken = default)
@@ -44,6 +57,12 @@ internal sealed class OrderReceiptService : IOrderReceiptService
         if (!IsPaidOrder(order))
         {
             _logger.LogWarning("Skipping paid-order emails for unpaid order {OrderId}.", order.Id);
+            return;
+        }
+
+        if (_skipDisabledTestEmails)
+        {
+            _logger.LogInformation("Paid-order emails intentionally disabled for test order {OrderId}; send timestamps unchanged.", order.Id);
             return;
         }
 

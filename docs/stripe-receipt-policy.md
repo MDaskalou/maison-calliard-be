@@ -141,6 +141,21 @@ använda SDK-/API-versionen accepterar rensningen och återläser tom kvittoadre
 Gamla live-objekt, flera verkliga konton, aktiv 3DS, gamla browserflikar och
 slutlig mejlleverans i produktion har inte verifierats här.
 
+## Betalningstester utan mejlutskick i dev
+
+Automatiska ordermejl kan hoppas över utan leveransfel endast när alla följande
+villkor är uppfyllda: appmiljön är `Development` eller `Staging`,
+`Resend:Enabled` är uttryckligen `false`, och minst en Stripe-hemlig nyckel är
+konfigurerad samt alla konfigurerade sådana nycklar börjar med `sk_test_`.
+Azure-dev kör `Staging`; App Setting `Resend__Enabled=false` stänger av utskicken.
+
+Undantaget lämnar samtliga utskickstidsstämplar orörda. Stripe-signatur,
+betalningsstatus, belopp, valuta och orderkoppling verifieras som vanligt.
+`Production`, saknad miljö, saknade nycklar, live-nycklar och aktiverad Resend
+behåller leveranskraven. Manuellt omskick rapporterar fortfarande fel om inget
+mejl accepterats. Om utskick senare aktiveras kan ett återanrop eller omskick
+skicka tidigare väntande testordermejl; använd därför endast testmottagare då.
+
 ## Manuella kontroller och säker utrullning
 
 1. Identifiera faktiska konton för Stripe:Locations:Molndal, Jarntorget och
