@@ -21,7 +21,7 @@ internal sealed class StripePaymentService : IPaymentService
     private readonly IOrderRepository _orderRepository;
     private readonly IOrderReceiptService _orderReceiptService;
     private readonly ILogger<StripePaymentService> _logger;
-    private readonly IStripeClient _stripeClient;
+    private readonly Lazy<IStripeClient> _stripeClient;
 
     public StripePaymentService(
         IConfiguration configuration,
@@ -36,7 +36,8 @@ internal sealed class StripePaymentService : IPaymentService
         _orderRepository = orderRepository;
         _orderReceiptService = orderReceiptService;
         _logger = logger;
-        _stripeClient = stripeClient ?? StripeConfiguration.StripeClient;
+        // Read-only order requests must work even when Stripe is not configured.
+        _stripeClient = new Lazy<IStripeClient>(() => stripeClient ?? StripeConfiguration.StripeClient);
     }
 
     public async Task<CreatePaymentSessionResponse> CreateSessionAsync(
@@ -98,7 +99,7 @@ internal sealed class StripePaymentService : IPaymentService
             Metadata = CreateCheckoutMetadata(request)
         };
 
-        var service = new SessionService(_stripeClient);
+        var service = new SessionService(_stripeClient.Value);
         Session session;
         try
         {
@@ -178,7 +179,7 @@ internal sealed class StripePaymentService : IPaymentService
             PaymentMethodTypes = ["card"]
         };
 
-        var service = new PaymentIntentService(_stripeClient);
+        var service = new PaymentIntentService(_stripeClient.Value);
         PaymentIntent intent;
         try
         {
@@ -312,7 +313,7 @@ internal sealed class StripePaymentService : IPaymentService
         if (!string.IsNullOrWhiteSpace(request.PaymentIntentId)
             && request.PaymentIntentId.StartsWith("cs_", StringComparison.Ordinal))
         {
-            var sessionService = new SessionService(_stripeClient);
+            var sessionService = new SessionService(_stripeClient.Value);
             var session = await sessionService.GetAsync(
                 request.PaymentIntentId,
                 requestOptions: CreateStripeRequestOptions(order),
@@ -340,7 +341,7 @@ internal sealed class StripePaymentService : IPaymentService
             throw new InvalidOperationException($"Order {order.Id} has no payment intent.");
         }
 
-        var intentService = new PaymentIntentService(_stripeClient);
+        var intentService = new PaymentIntentService(_stripeClient.Value);
         var intent = await intentService.GetAsync(
             paymentIntentId,
             requestOptions: CreateStripeRequestOptions(order),
@@ -390,7 +391,7 @@ internal sealed class StripePaymentService : IPaymentService
                 throw new InvalidOperationException(CheckoutUpdateMessages.NotUpdatable);
             }
 
-            var intentService = new PaymentIntentService(_stripeClient);
+            var intentService = new PaymentIntentService(_stripeClient.Value);
             var intent = await intentService.GetAsync(
                 paymentIntentId,
                 requestOptions: requestOptions,
@@ -416,7 +417,7 @@ internal sealed class StripePaymentService : IPaymentService
             throw new InvalidOperationException(CheckoutUpdateMessages.NotUpdatable);
         }
 
-        var sessionService = new SessionService(_stripeClient);
+        var sessionService = new SessionService(_stripeClient.Value);
         var session = await sessionService.GetAsync(
             stripeSessionId,
             requestOptions: requestOptions,
@@ -592,7 +593,7 @@ internal sealed class StripePaymentService : IPaymentService
     {
         try
         {
-            var service = new SessionService(_stripeClient);
+            var service = new SessionService(_stripeClient.Value);
             var session = await service.GetAsync(
                 order.StripeSessionId,
                 requestOptions: CreateStripeRequestOptions(order),
@@ -611,7 +612,7 @@ internal sealed class StripePaymentService : IPaymentService
     {
         try
         {
-            var service = new PaymentIntentService(_stripeClient);
+            var service = new PaymentIntentService(_stripeClient.Value);
             var intent = await service.GetAsync(
                 order.StripePaymentIntentId,
                 requestOptions: CreateStripeRequestOptions(order),
@@ -646,7 +647,7 @@ internal sealed class StripePaymentService : IPaymentService
         }
         if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId) && order.StripePaymentIntentId != session.PaymentIntentId)
             throw new PaymentPreparationException();
-        var intent = await new PaymentIntentService(_stripeClient).GetAsync(session.PaymentIntentId,
+        var intent = await new PaymentIntentService(_stripeClient.Value).GetAsync(session.PaymentIntentId,
             requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
         if (intent.Id != session.PaymentIntentId || intent.Amount != GetExpectedAmountOre(order) || intent.Currency != "sek")
             throw new PaymentPreparationException();
@@ -659,7 +660,7 @@ internal sealed class StripePaymentService : IPaymentService
         EnsureEditablePayment(intent);
         if (string.IsNullOrEmpty(intent.ReceiptEmail)) return intent;
 
-        var service = new PaymentIntentService(_stripeClient);
+        var service = new PaymentIntentService(_stripeClient.Value);
         var updated = await service.UpdateAsync(intent.Id,
             new PaymentIntentUpdateOptions { ReceiptEmail = string.Empty },
             requestOptions: requestOptions, cancellationToken: cancellationToken);
@@ -722,7 +723,7 @@ internal sealed class StripePaymentService : IPaymentService
         if (session.PaymentMethodTypes is { Count: 1 } && session.PaymentMethodTypes[0] == "card") return;
         if (string.IsNullOrWhiteSpace(session.PaymentIntentId))
             throw new InvalidOperationException("Checkout session has no verifiable card payment.");
-        var intent = await new PaymentIntentService(_stripeClient).GetAsync(session.PaymentIntentId,
+        var intent = await new PaymentIntentService(_stripeClient.Value).GetAsync(session.PaymentIntentId,
             requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
         ValidatePaymentIntentMatchesOrder(intent, order);
         await ValidateCardPaymentAsync(intent, order, cancellationToken);
@@ -736,7 +737,7 @@ internal sealed class StripePaymentService : IPaymentService
         var method = intent.PaymentMethod;
         if (method is null && !string.IsNullOrWhiteSpace(intent.PaymentMethodId))
         {
-            method = await new PaymentMethodService(_stripeClient).GetAsync(intent.PaymentMethodId,
+            method = await new PaymentMethodService(_stripeClient.Value).GetAsync(intent.PaymentMethodId,
                 requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
         }
         if (method?.Type != "card")
