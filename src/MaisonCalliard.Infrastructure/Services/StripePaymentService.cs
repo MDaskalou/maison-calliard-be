@@ -21,12 +21,14 @@ internal sealed class StripePaymentService : IPaymentService
     private readonly IOrderRepository _orderRepository;
     private readonly IOrderReceiptService _orderReceiptService;
     private readonly ILogger<StripePaymentService> _logger;
+    private readonly IStripeClient _stripeClient;
 
     public StripePaymentService(
         IConfiguration configuration,
         IOrderRepository orderRepository,
         IOrderReceiptService orderReceiptService,
-        ILogger<StripePaymentService> logger)
+        ILogger<StripePaymentService> logger,
+        IStripeClient? stripeClient = null)
     {
         _stripeSecretKey = configuration["Stripe:SecretKey"] ?? string.Empty;
         _webhookSecret = configuration["Stripe:WebhookSecret"] ?? string.Empty;
@@ -34,6 +36,7 @@ internal sealed class StripePaymentService : IPaymentService
         _orderRepository = orderRepository;
         _orderReceiptService = orderReceiptService;
         _logger = logger;
+        _stripeClient = stripeClient ?? StripeConfiguration.StripeClient;
     }
 
     public async Task<CreatePaymentSessionResponse> CreateSessionAsync(
@@ -53,15 +56,18 @@ internal sealed class StripePaymentService : IPaymentService
 
         if (!string.IsNullOrWhiteSpace(order.StripeSessionId))
         {
-            var existingSession = await TryGetOpenCheckoutSessionAsync(order, cancellationToken);
-            if (existingSession is not null)
+            var existingSession = await GetReusableCheckoutSessionAsync(order, cancellationToken);
+            return new CreatePaymentSessionResponse
             {
-                return new CreatePaymentSessionResponse
-                {
-                    SessionId = existingSession.Id,
-                    Url = existingSession.Url
-                };
-            }
+                SessionId = existingSession.Id,
+                Url = existingSession.Url
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId))
+        {
+            // Never open a second payment channel for an existing intent.
+            throw new PaymentPreparationException();
         }
 
         var lineItems = order.Items.Select(item => new SessionLineItemOptions
@@ -72,7 +78,9 @@ internal sealed class StripePaymentService : IPaymentService
                 UnitAmount = ToOre(item.Price),
                 ProductData = new SessionLineItemPriceDataProductDataOptions
                 {
-                    Name = item.Name
+                    Name = string.Join(" · ", new[] { item.Name,
+                        string.IsNullOrWhiteSpace(item.DesignNameSe) ? item.DesignName : item.DesignNameSe,
+                        item.OptionLabel }.Where(value => !string.IsNullOrWhiteSpace(value)))
                 }
             },
             Quantity = item.Quantity
@@ -90,11 +98,21 @@ internal sealed class StripePaymentService : IPaymentService
             Metadata = CreateCheckoutMetadata(request)
         };
 
-        var service = new SessionService();
-        var session = await service.CreateAsync(
-            options,
-            requestOptions: CreateStripeRequestOptions(order),
-            cancellationToken: cancellationToken);
+        var service = new SessionService(_stripeClient);
+        Session session;
+        try
+        {
+            session = await service.CreateAsync(options,
+                requestOptions: CreatePaymentCreationOptions(order), cancellationToken: cancellationToken);
+            // Read current state rather than a potentially old idempotency replay.
+            session = await service.GetAsync(session.Id,
+                requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
+            await VerifyReusableSessionAsync(session, order, cancellationToken);
+        }
+        catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
+        {
+            throw new PaymentPreparationException(ex);
+        }
 
         try
         {
@@ -131,15 +149,19 @@ internal sealed class StripePaymentService : IPaymentService
 
         if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId))
         {
-            var existingIntent = await TryGetReusablePaymentIntentAsync(order, cancellationToken);
-            if (existingIntent is not null)
+            var existingIntent = await GetReusablePaymentIntentAsync(order, cancellationToken);
+            return new CreatePaymentIntentResponse
             {
-                return new CreatePaymentIntentResponse
-                {
-                    ClientSecret = existingIntent.ClientSecret,
-                    PaymentIntentId = existingIntent.Id
-                };
-            }
+                ClientSecret = existingIntent.ClientSecret,
+                PaymentIntentId = existingIntent.Id
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(order.StripeSessionId))
+        {
+            // A hosted Session can create its intent lazily. Do not create a
+            // competing standalone PaymentIntent while that Session is payable.
+            throw new PaymentPreparationException();
         }
 
         var amountOre = GetExpectedAmountOre(order);
@@ -152,16 +174,26 @@ internal sealed class StripePaymentService : IPaymentService
         {
             Amount = amountOre,
             Currency = "sek",
-            ReceiptEmail = request.CustomerEmail,
             Metadata = new Dictionary<string, string> { ["orderId"] = order.Id.ToString() },
             PaymentMethodTypes = ["card"]
         };
 
-        var service = new PaymentIntentService();
-        var intent = await service.CreateAsync(
-            options,
-            requestOptions: CreateStripeRequestOptions(order),
-            cancellationToken: cancellationToken);
+        var service = new PaymentIntentService(_stripeClient);
+        PaymentIntent intent;
+        try
+        {
+            intent = await service.CreateAsync(options,
+                requestOptions: CreatePaymentCreationOptions(order), cancellationToken: cancellationToken);
+            intent = await service.GetAsync(intent.Id,
+                requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
+            ValidatePaymentIntentMatchesOrder(intent, order, requireSucceeded: false);
+            intent = await EnsureReceiptDisabledAsync(intent, CreateStripeRequestOptions(order), cancellationToken);
+            ValidatePaymentIntentMatchesOrder(intent, order, requireSucceeded: false);
+        }
+        catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
+        {
+            throw new PaymentPreparationException(ex);
+        }
 
         order.StripePaymentIntentId = intent.Id;
         await _orderRepository.UpdateAsync(order, cancellationToken);
@@ -280,7 +312,7 @@ internal sealed class StripePaymentService : IPaymentService
         if (!string.IsNullOrWhiteSpace(request.PaymentIntentId)
             && request.PaymentIntentId.StartsWith("cs_", StringComparison.Ordinal))
         {
-            var sessionService = new SessionService();
+            var sessionService = new SessionService(_stripeClient);
             var session = await sessionService.GetAsync(
                 request.PaymentIntentId,
                 requestOptions: CreateStripeRequestOptions(order),
@@ -308,7 +340,7 @@ internal sealed class StripePaymentService : IPaymentService
             throw new InvalidOperationException($"Order {order.Id} has no payment intent.");
         }
 
-        var intentService = new PaymentIntentService();
+        var intentService = new PaymentIntentService(_stripeClient);
         var intent = await intentService.GetAsync(
             paymentIntentId,
             requestOptions: CreateStripeRequestOptions(order),
@@ -358,41 +390,23 @@ internal sealed class StripePaymentService : IPaymentService
                 throw new InvalidOperationException(CheckoutUpdateMessages.NotUpdatable);
             }
 
-            var intentService = new PaymentIntentService();
+            var intentService = new PaymentIntentService(_stripeClient);
             var intent = await intentService.GetAsync(
                 paymentIntentId,
                 requestOptions: requestOptions,
                 cancellationToken: cancellationToken);
 
-            if (string.Equals(intent.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(CheckoutUpdateMessages.NotUpdatable);
-            }
-
-            if (intent.Status is not ("requires_payment_method" or "requires_confirmation" or "requires_action"))
-            {
-                throw new CheckoutDraftConflictException(CheckoutUpdateMessages.NotReusable);
-            }
-
-            if (!updateReceiptEmail)
-            {
-                return;
-            }
-
-            await intentService.UpdateAsync(
-                intent.Id,
-                new PaymentIntentUpdateOptions { ReceiptEmail = email },
-                requestOptions: requestOptions,
-                cancellationToken: cancellationToken);
+            // email/updateReceiptEmail remain in the interface for compatibility.
+            // Receipt policy is independent of whether the customer address changed.
+            await EnsureReceiptDisabledAsync(intent, requestOptions, cancellationToken);
         }
-        catch (StripeException ex)
+        catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
         {
-            _logger.LogWarning(ex, "Unpaid checkout PaymentIntent {PaymentIntentId} could not be reused.", paymentIntentId);
-            throw new CheckoutDraftConflictException(CheckoutUpdateMessages.NotReusable, ex);
+            throw new PaymentPreparationException(ex);
         }
     }
 
-    private static async Task<string?> ResolveOpenSessionPaymentIntentIdAsync(
+    private async Task<string?> ResolveOpenSessionPaymentIntentIdAsync(
         string? stripeSessionId,
         RequestOptions requestOptions,
         CancellationToken cancellationToken)
@@ -402,7 +416,7 @@ internal sealed class StripePaymentService : IPaymentService
             throw new InvalidOperationException(CheckoutUpdateMessages.NotUpdatable);
         }
 
-        var sessionService = new SessionService();
+        var sessionService = new SessionService(_stripeClient);
         var session = await sessionService.GetAsync(
             stripeSessionId,
             requestOptions: requestOptions,
@@ -410,13 +424,13 @@ internal sealed class StripePaymentService : IPaymentService
 
         if (string.Equals(session.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException(CheckoutUpdateMessages.NotUpdatable);
+            throw new PaymentPreparationException();
         }
 
         if (!string.Equals(session.Status, "open", StringComparison.OrdinalIgnoreCase)
             || string.IsNullOrWhiteSpace(session.PaymentIntentId))
         {
-            throw new CheckoutDraftConflictException(CheckoutUpdateMessages.NotReusable);
+            throw new PaymentPreparationException();
         }
 
         return session.PaymentIntentId;
@@ -574,53 +588,121 @@ internal sealed class StripePaymentService : IPaymentService
         return null;
     }
 
-    private async Task<Session?> TryGetOpenCheckoutSessionAsync(DomainOrder order, CancellationToken cancellationToken)
+    private async Task<Session> GetReusableCheckoutSessionAsync(DomainOrder order, CancellationToken cancellationToken)
     {
         try
         {
-            var service = new SessionService();
+            var service = new SessionService(_stripeClient);
             var session = await service.GetAsync(
                 order.StripeSessionId,
                 requestOptions: CreateStripeRequestOptions(order),
                 cancellationToken: cancellationToken);
-            if (string.Equals(session.Status, "open", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(session.PaymentStatus, "unpaid", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(session.Url))
-            {
-                ValidateCheckoutSessionAmountAndCurrency(session, order, requirePaid: false);
-                return session;
-            }
+            await VerifyReusableSessionAsync(session, order, cancellationToken);
+            return session;
         }
-        catch (StripeException ex)
+        catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
         {
-            _logger.LogWarning(ex, "Existing Stripe Checkout session {SessionId} could not be reused for order {OrderId}.", order.StripeSessionId, order.Id);
+            // A lookup/cleanup failure does not prove that the old URL is unpayable.
+            throw new PaymentPreparationException(ex);
         }
-
-        return null;
     }
 
-    private async Task<PaymentIntent?> TryGetReusablePaymentIntentAsync(DomainOrder order, CancellationToken cancellationToken)
+    private async Task<PaymentIntent> GetReusablePaymentIntentAsync(DomainOrder order, CancellationToken cancellationToken)
     {
         try
         {
-            var service = new PaymentIntentService();
+            var service = new PaymentIntentService(_stripeClient);
             var intent = await service.GetAsync(
                 order.StripePaymentIntentId,
                 requestOptions: CreateStripeRequestOptions(order),
                 cancellationToken: cancellationToken);
             ValidatePaymentIntentMatchesOrder(intent, order, requireSucceeded: false);
-
-            if (intent.Status is "requires_payment_method" or "requires_confirmation" or "requires_action" or "processing")
-            {
-                return intent;
-            }
+            intent = await EnsureReceiptDisabledAsync(intent, CreateStripeRequestOptions(order), cancellationToken);
+            ValidatePaymentIntentMatchesOrder(intent, order, requireSucceeded: false);
+            return intent;
         }
-        catch (StripeException ex)
+        catch (Exception ex) when (IsProviderFailure(ex, cancellationToken))
         {
-            _logger.LogWarning(ex, "Existing Stripe PaymentIntent {PaymentIntentId} could not be reused for order {OrderId}.", order.StripePaymentIntentId, order.Id);
+            throw new PaymentPreparationException(ex);
         }
+    }
 
-        return null;
+    private async Task VerifyReusableSessionAsync(Session session, DomainOrder order, CancellationToken cancellationToken)
+    {
+        if (session.Status != "open" || session.PaymentStatus != "unpaid" || string.IsNullOrWhiteSpace(session.Url)
+            || (!string.IsNullOrWhiteSpace(order.StripeSessionId) && session.Id != order.StripeSessionId))
+            throw new PaymentPreparationException();
+        ValidateCheckoutSessionAmountAndCurrency(session, order, requirePaid: false);
+        if (session.Id != order.StripeSessionId && session.ClientReferenceId != order.Id.ToString()
+            && (!session.Metadata.TryGetValue("orderId", out var id) || id != order.Id.ToString()))
+            throw new PaymentPreparationException();
+
+        if (string.IsNullOrWhiteSpace(session.PaymentIntentId))
+        {
+            // Stripe may create a Session's intent only later. New Sessions do
+            // not specify payment_intent_data.receipt_email or enable invoices.
+            if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId)) throw new PaymentPreparationException();
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(order.StripePaymentIntentId) && order.StripePaymentIntentId != session.PaymentIntentId)
+            throw new PaymentPreparationException();
+        var intent = await new PaymentIntentService(_stripeClient).GetAsync(session.PaymentIntentId,
+            requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
+        if (intent.Id != session.PaymentIntentId || intent.Amount != GetExpectedAmountOre(order) || intent.Currency != "sek")
+            throw new PaymentPreparationException();
+        await EnsureReceiptDisabledAsync(intent, CreateStripeRequestOptions(order), cancellationToken);
+    }
+
+    private async Task<PaymentIntent> EnsureReceiptDisabledAsync(PaymentIntent intent, RequestOptions requestOptions,
+        CancellationToken cancellationToken)
+    {
+        EnsureEditablePayment(intent);
+        if (string.IsNullOrEmpty(intent.ReceiptEmail)) return intent;
+
+        var service = new PaymentIntentService(_stripeClient);
+        var updated = await service.UpdateAsync(intent.Id,
+            new PaymentIntentUpdateOptions { ReceiptEmail = string.Empty },
+            requestOptions: requestOptions, cancellationToken: cancellationToken);
+        VerifyReceiptCleared(intent, updated);
+        // Verify persisted state as well as the update response. Never confirm,
+        // cancel or replace a payment while attempting to suppress its receipt.
+        var verified = await service.GetAsync(intent.Id, requestOptions: requestOptions, cancellationToken: cancellationToken);
+        VerifyReceiptCleared(intent, verified);
+        return verified;
+    }
+
+    private static void EnsureEditablePayment(PaymentIntent intent)
+    {
+        // processing/succeeded/requires_capture are not safe to edit or replace.
+        if (intent.Status is not ("requires_payment_method" or "requires_confirmation" or "requires_action"))
+            throw new PaymentPreparationException();
+        // A legacy challenge/manual-confirmation may already have a pending
+        // Charge with its own receipt address. Do not edit that in-flight attempt
+        // or assume that clearing the intent can undo an already-created Charge.
+        if (intent.Status is ("requires_action" or "requires_confirmation")
+            && !string.IsNullOrEmpty(intent.LatestChargeId) && !string.IsNullOrEmpty(intent.ReceiptEmail))
+            throw new PaymentPreparationException();
+    }
+
+    private static void VerifyReceiptCleared(PaymentIntent original, PaymentIntent actual)
+    {
+        EnsureEditablePayment(actual);
+        if (actual.Id != original.Id || actual.Amount != original.Amount || actual.Currency != original.Currency
+            || !string.IsNullOrEmpty(actual.ReceiptEmail))
+            throw new PaymentPreparationException();
+    }
+
+    private static bool IsProviderFailure(Exception ex, CancellationToken cancellationToken) =>
+        ex is StripeException or HttpRequestException
+        || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested);
+
+    private RequestOptions CreatePaymentCreationOptions(DomainOrder order)
+    {
+        var options = CreateStripeRequestOptions(order);
+        // Shared by both creation endpoints: retry the same payment, including
+        // after a network/DB failure; do not create competing payment channels.
+        options.IdempotencyKey = $"order/{order.Id:N}/payment-v1";
+        return options;
     }
 
     private static long GetExpectedAmountOre(DomainOrder order)
@@ -640,7 +722,7 @@ internal sealed class StripePaymentService : IPaymentService
         if (session.PaymentMethodTypes is { Count: 1 } && session.PaymentMethodTypes[0] == "card") return;
         if (string.IsNullOrWhiteSpace(session.PaymentIntentId))
             throw new InvalidOperationException("Checkout session has no verifiable card payment.");
-        var intent = await new PaymentIntentService().GetAsync(session.PaymentIntentId,
+        var intent = await new PaymentIntentService(_stripeClient).GetAsync(session.PaymentIntentId,
             requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
         ValidatePaymentIntentMatchesOrder(intent, order);
         await ValidateCardPaymentAsync(intent, order, cancellationToken);
@@ -654,7 +736,7 @@ internal sealed class StripePaymentService : IPaymentService
         var method = intent.PaymentMethod;
         if (method is null && !string.IsNullOrWhiteSpace(intent.PaymentMethodId))
         {
-            method = await new PaymentMethodService().GetAsync(intent.PaymentMethodId,
+            method = await new PaymentMethodService(_stripeClient).GetAsync(intent.PaymentMethodId,
                 requestOptions: CreateStripeRequestOptions(order), cancellationToken: cancellationToken);
         }
         if (method?.Type != "card")

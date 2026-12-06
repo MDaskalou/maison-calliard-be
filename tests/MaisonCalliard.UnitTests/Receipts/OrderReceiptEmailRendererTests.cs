@@ -128,6 +128,14 @@ public sealed class OrderReceiptEmailRendererTests
 
         var html = InternalOrderNotificationEmailRenderer.RenderHtml(model);
 
+        Assert.Equal("New order received - MC-2026-000123", InternalOrderNotificationEmailRenderer.RenderSubject(model));
+        Assert.Contains("<html lang=\"en\">", html);
+        Assert.Contains("New order received", html);
+        Assert.Contains("Customer", html);
+        Assert.Contains("Pickup and payment", html);
+        Assert.Contains("Quantity", html);
+        Assert.Contains("Payment method", html);
+
         Assert.Contains("MC-2026-000123", html);
         Assert.Contains(model.OrderId.ToString(), html);
         Assert.Contains("Anna Test", html);
@@ -139,7 +147,7 @@ public sealed class OrderReceiptEmailRendererTests
         Assert.Contains("2026-05-25 11:00", html);
         Assert.Contains("Maison Caillard, Molndal", html);
         Assert.Contains("Ring vid ankomst", html);
-        Assert.Contains("450 kr", html);
-        Assert.Contains("Stripe kortbetalning", html);
+        Assert.Contains("450 SEK", html);
+        Assert.Contains("Stripe card payment", html);
     }
 }

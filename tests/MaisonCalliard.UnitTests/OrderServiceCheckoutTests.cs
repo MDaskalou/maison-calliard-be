@@ -111,7 +111,7 @@ public sealed class OrderServiceCheckoutTests
     }
 
     [Fact]
-    public async Task UpdateCheckoutAsync_WhenEmailIsUnchanged_DoesNotAskStripeToUpdateReceiptEmail()
+    public async Task UpdateCheckoutAsync_WhenEmailIsUnchanged_StillChecksPaymentReuse()
     {
         var order = CreateDraft();
         _orderRepositoryMock

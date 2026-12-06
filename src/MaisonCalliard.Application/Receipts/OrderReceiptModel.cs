@@ -21,6 +21,7 @@ public sealed class OrderReceiptModel
 
 public sealed class OrderReceiptLineModel
 {
+    public string? DesignName { get; init; }
     public string Name { get; init; } = string.Empty;
     public string OptionLabel { get; init; } = string.Empty;
     public decimal Price { get; init; }

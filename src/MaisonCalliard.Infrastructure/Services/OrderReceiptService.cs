@@ -255,6 +255,7 @@ internal sealed class OrderReceiptService : IOrderReceiptService
             Lines = order.Items.Select(i => new OrderReceiptLineModel
             {
                 Name = i.Name,
+                DesignName = string.IsNullOrWhiteSpace(i.DesignNameSe) ? i.DesignName : i.DesignNameSe,
                 OptionLabel = i.OptionLabel,
                 Price = i.Price,
                 Quantity = i.Quantity

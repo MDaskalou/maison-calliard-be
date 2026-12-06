@@ -1,5 +1,9 @@
 # Backend API Endpoints för Maison Caillard
 
+Produktdesigner: se [kontrakt, arkitektur och utrullningsplan](docs/product-designs.md).
+Lokal utveckling: se [lokal PostgreSQL, migrering och API-start](docs/local-database.md).
+Betalningskvitton: se [Stripe-/Resend-policy, verifiering och säker utrullning](docs/stripe-receipt-policy.md).
+
 Detta dokument listar de rekommenderade API-endpoints som krävs för att ersätta nuvarande localStorage-hantering i Maison Caillard-applikationen, samt Stripe-integration för betalningar.
 
 ## Autentisering

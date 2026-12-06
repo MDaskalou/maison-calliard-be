@@ -48,7 +48,7 @@ internal sealed class NewsService : INewsService
         {
             Id = Guid.NewGuid(),
             Title = new LocalizedText { Se = request.TitleSe, En = request.TitleEn },
-            Subtitle = new LocalizedText { Se = request.SubtitleSe, En = request.SubtitleEn },
+            Subtitle = new LocalizedText { Se = NormalizeSubtitle(request.SubtitleSe), En = NormalizeSubtitle(request.SubtitleEn) },
             ImageUrl = imageUrl,
             Link = request.Link
         };
@@ -89,7 +89,7 @@ internal sealed class NewsService : INewsService
             try
             {
                 item.Title = new LocalizedText { Se = request.TitleSe, En = request.TitleEn };
-                item.Subtitle = new LocalizedText { Se = request.SubtitleSe, En = request.SubtitleEn };
+                item.Subtitle = new LocalizedText { Se = NormalizeSubtitle(request.SubtitleSe), En = NormalizeSubtitle(request.SubtitleEn) };
                 item.Link = request.Link;
                 await _newsRepository.UpdateAsync(item, cancellationToken);
             }
@@ -109,7 +109,7 @@ internal sealed class NewsService : INewsService
         }
 
         item.Title = new LocalizedText { Se = request.TitleSe, En = request.TitleEn };
-        item.Subtitle = new LocalizedText { Se = request.SubtitleSe, En = request.SubtitleEn };
+        item.Subtitle = new LocalizedText { Se = NormalizeSubtitle(request.SubtitleSe), En = NormalizeSubtitle(request.SubtitleEn) };
         item.Link = request.Link;
 
         await _newsRepository.UpdateAsync(item, cancellationToken);
@@ -127,6 +127,8 @@ internal sealed class NewsService : INewsService
             await _fileStorage.DeleteAsync(item.ImageUrl, cancellationToken);
         }
     }
+
+    private static string NormalizeSubtitle(string? value) => string.IsNullOrWhiteSpace(value) ? string.Empty : value;
 
     private static NewsItemDto MapToDto(NewsItem item)
     {

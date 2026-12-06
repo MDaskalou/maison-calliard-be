@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<INewsRepository, NewsRepository>();
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddScoped<IProductDesignRepository, ProductDesignRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<ISettingsRepository, SettingsRepository>();
 
@@ -54,7 +55,7 @@ public static class DependencyInjection
                     new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", serviceRoleKey);
             });
 
-            services.AddSingleton<IFileStorageService>(provider =>
+            services.AddKeyedSingleton<IFileStorageService>("raw", (provider, _) =>
                 new SupabaseStorageService(
                     provider.GetRequiredService<IHttpClientFactory>().CreateClient("SupabaseStorage"),
                     provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<SupabaseStorageOptions>>(),
@@ -63,9 +64,12 @@ public static class DependencyInjection
         }
         else
         {
-            services.AddSingleton<IFileStorageService>(provider =>
+            services.AddKeyedSingleton<IFileStorageService>("raw", (provider, _) =>
                 new LocalFileStorageService(uploadsPath, baseUrl, provider.GetRequiredService<ImageProcessor>()));
         }
+
+        services.AddScoped<IFileStorageService>(provider => new ReferencedImageStorageService(
+            provider.GetRequiredKeyedService<IFileStorageService>("raw"), provider.GetRequiredService<AppDbContext>()));
 
         services.AddScoped<IExistingImageOptimizationService>(provider =>
             new ExistingImageOptimizationService(

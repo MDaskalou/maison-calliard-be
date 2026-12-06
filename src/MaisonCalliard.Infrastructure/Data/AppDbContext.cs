@@ -15,6 +15,7 @@ internal sealed class AppDbContext : DbContext
     public DbSet<NewsItem> NewsItems => Set<NewsItem>();
     public DbSet<MenuItem> MenuItems => Set<MenuItem>();
     public DbSet<Product> Products => Set<Product>();
+    public DbSet<ProductDesign> ProductDesigns => Set<ProductDesign>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<CartItem> CartItems => Set<CartItem>();
     public DbSet<ReceiptSequence> ReceiptSequences => Set<ReceiptSequence>();
@@ -105,6 +106,13 @@ internal sealed class AppDbContext : DbContext
     {
         modelBuilder.Entity<Product>().HasKey(p => p.Id);
         modelBuilder.Entity<Product>().Property(p => p.ImagePosition).HasDefaultValue("50% 50%");
+        modelBuilder.Entity<Product>().HasMany(p => p.Designs).WithOne()
+            .HasForeignKey(d => d.ProductId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<ProductDesign>().HasKey(d => d.Id);
+        modelBuilder.Entity<ProductDesign>().Property(d => d.Name).HasMaxLength(200);
+        modelBuilder.Entity<ProductDesign>().Property(d => d.NameSe).HasMaxLength(200);
+        modelBuilder.Entity<ProductDesign>().Property(d => d.NameEn).HasMaxLength(200);
+        modelBuilder.Entity<ProductDesign>().HasIndex(d => new { d.ProductId, d.SortOrder });
     }
 
     private static void ConfigureOrder(ModelBuilder modelBuilder)

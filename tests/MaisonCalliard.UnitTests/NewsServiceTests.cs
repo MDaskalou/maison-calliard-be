@@ -38,6 +38,52 @@ public sealed class NewsServiceTests
         result[0].Title.Se.Should().Be("Titel");
     }
 
+    [Theory]
+    [InlineData(null, null, "", "")]
+    [InlineData("", "", "", "")]
+    [InlineData(" \t\r\n", "\u00a0", "", "")]
+    [InlineData("Svenska", null, "Svenska", "")]
+    [InlineData(null, "English", "", "English")]
+    [InlineData(" Text ", " English ", " Text ", " English ")]
+    public async Task CreateAsync_NormalizesOptionalSubtitlesBeforeStorage(string? se, string? en, string expectedSe, string expectedEn)
+    {
+        NewsItem? saved = null;
+        _newsRepositoryMock.Setup(r => r.AddAsync(It.IsAny<NewsItem>(), default))
+            .Callback<NewsItem, CancellationToken>((item, _) => saved = item).Returns(Task.CompletedTask);
+        var result = await _sut.CreateAsync(new CreateNewsItemRequest
+        {
+            TitleSe = "Titel", TitleEn = "Title", SubtitleSe = se, SubtitleEn = en
+        }, null, null, null);
+        saved!.Subtitle.Se.Should().Be(expectedSe);
+        saved.Subtitle.En.Should().Be(expectedEn);
+        result.Subtitle.Se.Should().Be(expectedSe);
+        result.Subtitle.En.Should().Be(expectedEn);
+    }
+
+    [Theory]
+    [InlineData(false, null, null, "", "")]
+    [InlineData(true, null, null, "", "")]
+    [InlineData(false, "", "", "", "")]
+    [InlineData(true, "", "", "", "")]
+    [InlineData(false, " \t", "\r\n", "", "")]
+    [InlineData(true, " \t", "\r\n", "", "")]
+    [InlineData(false, "Svenska", null, "Svenska", "")]
+    [InlineData(true, null, "English", "", "English")]
+    public async Task UpdateAsync_ReplacesSubtitlesIncludingWhenImageChanges(bool withImage, string? se, string? en, string expectedSe, string expectedEn)
+    {
+        var item = new NewsItem { Id = Guid.NewGuid(), Subtitle = new LocalizedText { Se = "Gammal", En = "Old" } };
+        _newsRepositoryMock.Setup(r => r.GetByIdAsync(item.Id, default)).ReturnsAsync(item);
+        _fileStorageMock.Setup(s => s.SaveAsync(It.IsAny<Stream>(), "image.png", "image/png", default)).ReturnsAsync("new.webp");
+        using var stream = new MemoryStream([1]);
+        var result = await _sut.UpdateAsync(item.Id, new UpdateNewsItemRequest
+        {
+            TitleSe = "Titel", TitleEn = "Title", SubtitleSe = se, SubtitleEn = en
+        }, withImage ? stream : null, "image.png", "image/png");
+        _newsRepositoryMock.Verify(r => r.UpdateAsync(It.Is<NewsItem>(n => n.Subtitle.Se == expectedSe && n.Subtitle.En == expectedEn), default), Times.Once);
+        result.Subtitle.Se.Should().Be(expectedSe);
+        result.Subtitle.En.Should().Be(expectedEn);
+    }
+
     [Fact]
     public async Task CreateAsync_WithoutImage_CreatesNewsItemWithEmptyImageUrl()
     {
